@@ -1,136 +1,78 @@
 #include <stdio.h>
 #include <string.h>
+#include <math.h>
 
-int main() {
-    /* Dados dos 3 sensores de temperatura (a tabela do enunciado) */
-    char ids_sensores[3][10] = {"TEMP1", "TEMP2", "TEMP3"};
-    float ganhos[3]  = {260, 250, 240};
-    float desvios[3] = {-20, -15, -10};
+typedef struct { char nome[20]; double ganho, desvio, temp_min, temp_max; } FichaSensor;
+typedef struct { int instante, valor_bruto; double temperatura; } Leitura;
+typedef struct { Leitura leituras[100]; int total; } RegistoSensor;
 
-    /* Leituras de temperatura guardadas */
-    char ids_t[100][10];
-    float vals_t[100];
-    int qtd_t = 0;
+const FichaSensor SENSORES[] = {
+    {"TEMP1", 260, -20, -10, 190},
+    {"TEMP2", 250, -15,   0, 150},
+    {"TEMP3", 240, -10, -10, 100}
+};
+#define N ((int)(sizeof(SENSORES) / sizeof(SENSORES[0])))
 
-    /* Leituras de bateria guardadas */
-    char ids_b[100][10];
-    float vals_b[100];
-    int qtd_b = 0;
+int procurar(const char *nome) {
+    for (int i = 0; i < N; i++)
+        if (strcmp(SENSORES[i].nome, nome) == 0) return i;
+    return -1;
+}
 
-    char id[50];
-    int valor;
-    int pos;
+double converter(const FichaSensor *s, int valor) {
+    return s->ganho * valor / 1023 + s->desvio;
+}
 
-    /* Lê o id; se for "fim", pára */
-    scanf("%s", id);
-    while (strcmp(id, "fim") != 0) {
-        scanf("%d", &valor);
+int validar(const FichaSensor *s, double t) {
+    return t >= s->temp_min && t <= s->temp_max;
+}
 
-        /* Procura o id na lista de sensores de temperatura */
-        pos = -1;
-        for (int i = 0; i < 3; i++) {
-            if (strcmp(id, ids_sensores[i]) == 0) {
-                pos = i;
-            }
+void calcular(const RegistoSensor *r, double *min, double *max, double *media, double *dp) {
+    double soma = 0, soma2 = 0;
+    *min = *max = r->leituras[0].temperatura;
+    for (int i = 0; i < r->total; i++) {
+        double t = r->leituras[i].temperatura;
+        *min = fmin(*min, t);
+        *max = fmax(*max, t);
+        soma += t;
+        soma2 += t * t;
+    }
+    *media = soma / r->total;
+    *dp = sqrt(fmax(0, soma2 / r->total - *media * *media));
+}
+
+int main(void) {
+    RegistoSensor reg[N] = {0};
+    char nome[20];
+    Leitura l;
+
+    while (scanf("%19s", nome) == 1 && strcmp(nome, "FIM") != 0) {
+        if (scanf("%d %d", &l.instante, &l.valor_bruto) != 2) break;
+        int i = procurar(nome);
+        if (i < 0) { puts("Sensor desconhecido"); continue; }
+        if (l.valor_bruto < 0 || l.valor_bruto > 1023) { puts("Valor inválido"); continue; }
+        l.temperatura = converter(&SENSORES[i], l.valor_bruto);
+        if (!validar(&SENSORES[i], l.temperatura)) { puts("Valor fora da gama"); continue; }
+        if (reg[i].total < 100) {
+            reg[i].leituras[reg[i].total++] = l;
+            printf("%.2f\n", l.temperatura);
         }
-
-        if (pos == -1 && id[0] != 'b') {
-            printf("tipo inválido\n");
-        } else if (valor < 0 || valor > 1023) {
-            printf("valor fora da gama\n");
-        } else if (pos != -1) {
-            /* Sensor de temperatura */
-            float temp = ganhos[pos] * valor / 1023 + desvios[pos];
-            if (temp >= -10 && temp <= 190) {
-                strcpy(ids_t[qtd_t], id);
-                vals_t[qtd_t] = temp;
-                qtd_t++;
-            } else {
-                printf("valor fora da gama\n");
-            }
-        } else {
-            /* Sensor de bateria */
-            float bat = 100.0 * valor / 1023;
-            strcpy(ids_b[qtd_b], id);
-            vals_b[qtd_b] = bat;
-            qtd_b++;
-        }
-
-        scanf("%s", id);
     }
 
-    /* ---------- Resultados da temperatura ---------- */
-    if (qtd_t > 0) {
-        printf("\nInformação dos sensores de temperatura:\n");
-        float minimo = vals_t[0];
-        float maximo = vals_t[0];
-        float soma = 0;
-        for (int i = 0; i < qtd_t; i++) {
-            printf("%s -> %.2f\n", ids_t[i], vals_t[i]);
-            if (vals_t[i] < minimo) minimo = vals_t[i];
-            if (vals_t[i] > maximo) maximo = vals_t[i];
-            soma = soma + vals_t[i];
-        }
-        float media = soma / qtd_t;
-
-        float soma_quad = 0;
-        for (int i = 0; i < qtd_t; i++) {
-            soma_quad = soma_quad + (vals_t[i] - media) * (vals_t[i] - media);
-        }
-        float variancia = soma_quad / qtd_t;
-
-        /* Raiz quadrada: repete a conta 50 vezes e aproxima-se do resultado */
-        float desvio = variancia;
-        if (variancia > 0) {
-            for (int i = 0; i < 50; i++) {
-                desvio = (desvio + variancia / desvio) / 2;
-            }
-        } else {
-            desvio = 0;
+    puts("\nLeituras registadas (sensor instante: valor -> temperatura):");
+    for (int i = 0; i < N; i++)
+        for (int j = 0; j < reg[i].total; j++) {
+            l = reg[i].leituras[j];
+            printf("%s %d: %3d -> %6.2f\n", SENSORES[i].nome, l.instante, l.valor_bruto, l.temperatura);
         }
 
-        printf("\nNúmero de valores lidos: %d\n", qtd_t);
-        printf("Temperatura mínima: %.2f\n", minimo);
-        printf("Temperatura máxima: %.2f\n", maximo);
-        printf("Temperatura média: %.2f\n", media);
-        printf("Desvio-padrão: %.2f\n", desvio);
+    for (int i = 0; i < N; i++) {
+        double min, max, media, dp;
+        printf("\nSensor %s\nNúmero de valores lidos: %d\n", SENSORES[i].nome, reg[i].total);
+        if (reg[i].total == 0) continue;
+        calcular(&reg[i], &min, &max, &media, &dp);
+        printf("Temperatura mínima:    %6.2f\nTemperatura máxima:    %6.2f\n", min, max);
+        printf("Temperatura média:     %6.2f\nDesvio-padrão:         %6.2f\n", media, dp);
     }
-
-    /* ---------- Resultados da bateria ---------- */
-    if (qtd_b > 0) {
-        printf("\nInformação dos sensores de bateria:\n");
-        float minimo = vals_b[0];
-        float maximo = vals_b[0];
-        float soma = 0;
-        for (int i = 0; i < qtd_b; i++) {
-            printf("%s -> %.2f\n", ids_b[i], vals_b[i]);
-            if (vals_b[i] < minimo) minimo = vals_b[i];
-            if (vals_b[i] > maximo) maximo = vals_b[i];
-            soma = soma + vals_b[i];
-        }
-        float media = soma / qtd_b;
-
-        float soma_quad = 0;
-        for (int i = 0; i < qtd_b; i++) {
-            soma_quad = soma_quad + (vals_b[i] - media) * (vals_b[i] - media);
-        }
-        float variancia = soma_quad / qtd_b;
-
-        float desvio = variancia;
-        if (variancia > 0) {
-            for (int i = 0; i < 50; i++) {
-                desvio = (desvio + variancia / desvio) / 2;
-            }
-        } else {
-            desvio = 0;
-        }
-
-        printf("\nNúmero de valores lidos: %d\n", qtd_b);
-        printf("Bateria mínima: %.2f\n", minimo);
-        printf("Bateria máxima: %.2f\n", maximo);
-        printf("Bateria média: %.2f\n", media);
-        printf("Desvio-padrão: %.2f\n", desvio);
-    }
-
     return 0;
 }
