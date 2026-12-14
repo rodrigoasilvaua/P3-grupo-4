@@ -1,91 +1,60 @@
 #include <stdio.h>
 #include <math.h>
 
-#define MAX_LEITURAS 20   
+#define MAX 20   
 
 int main() {
-    int sensor;
-    float temp;
-    int lido, c, lixo;
+    int x, i, n = 0;
+    float temp, t[MAX], soma = 0, soma2 = 0, max, min, media;
 
-    float temps[MAX_LEITURAS];  
-    int n = 0;                  
+    while (n < MAX) {
+        printf("Valor do sensor (-1 termina): ");
 
-    while (n < MAX_LEITURAS) {  
-        printf("Introduza o valor do sensor (-1 para terminar): ");
-        lido = scanf("%d", &sensor);
+        while (scanf("%d", &x) != 1) {
+            scanf("%*s");
+            printf("Introduz um inteiro: ");
+        }
 
-        if (lido == EOF) {
+        if (x == -1)
             break;
-        }
 
-        lixo = 0;
-        while ((c = getchar()) != '\n' && c != EOF) {
-            if (c != ' ' && c != '\t' && c != '\r') {
-                lixo = 1;
-            }
-        }
+        temp = 260.0 * x / 1023 - 20;
 
-        if (lido != 1 || lixo) {
-            printf("Entrada invalida. Introduza um numero inteiro.\n");
-            continue;
-        }
-
-        if (sensor == -1) {      
-            break;
-        }
-
-        if (sensor >= 0 && sensor <= 1023) {
-            temp = 260.0f * sensor / 1023 - 20;
-
-            if (temp >= -10 && temp <= 190) {
-                printf("A temperatura e %.2f\n", temp);
-                temps[n] = temp;     
-                n++;
-            } else {
-                printf("Valor fora da gama\n");
-            }
-        } else {
+        if (temp < -10 || temp > 190)
             printf("Valor fora da gama\n");
+        else {
+            printf("Temperatura: %.2f\n", temp);
+            t[n] = temp;
+            n++;
         }
-    }
-
-    if (n == MAX_LEITURAS) {
-        printf("\nLimite maximo de %d leituras atingido.\n", MAX_LEITURAS);
     }
 
     if (n == 0) {
-        printf("\nNao foram lidos valores validos.\n");
+        printf("Nao ha valores lidos\n");
         return 0;
     }
 
-    float max = temps[0];
-    float min = temps[0];
-    float soma = 0;
-    int i;
+    max = t[0];
+    min = t[0];
 
-    printf("\nValores lidos:\n");
+    printf("\nTemperaturas lidas:\n");
     for (i = 0; i < n; i++) {
-        printf("%d: %.2f\n", i + 1, temps[i]);
-
-        if (temps[i] > max) max = temps[i];
-        if (temps[i] < min) min = temps[i];
-        soma += temps[i];
+        printf("%.2f\n", t[i]);
+        soma = soma + t[i];
+        if (t[i] > max) max = t[i];
+        if (t[i] < min) min = t[i];
     }
 
-    float media = soma / n;
+    media = soma / n;
 
-    float somaQuad = 0;
-    for (i = 0; i < n; i++) {
-        somaQuad += (temps[i] - media) * (temps[i] - media);
-    }
-    float desvio = sqrtf(somaQuad / n);
+    for (i = 0; i < n; i++)
+        soma2 = soma2 + (t[i] - media) * (t[i] - media);
 
-    printf("\nNumero de valores lidos: %d\n", n);
+    printf("Numero de valores: %d\n", n);
     printf("Maximo: %.2f\n", max);
     printf("Minimo: %.2f\n", min);
     printf("Media: %.2f\n", media);
-    printf("Desvio-padrao: %.2f\n", desvio);
+    printf("Desvio-padrao: %.2f\n", sqrt(soma2 / n));
 
     return 0;
 }
