@@ -1,20 +1,15 @@
 #include <stdio.h>
 
-int main()  {
-    int sensor; 
+int main() {
+    int x;
+    float temp;
 
-    printf ("Introduza o valor do sensor: ");
-    scanf ("%d" , &sensor);
-    printf ("Sensor: %d\n" , sensor); 
+    printf("Valor do sensor (0 a 1023): ");
+    scanf("%d", &x);
 
-    if (sensor >=0 && sensor <=1023)  { 
+    temp = 260.0 * x / 1023 - 20;
 
-        float temp = 260 * sensor / 1023 - 20;
-        printf("O valor da temperatura e: %.2f \n" , temp); 
-    }
-    else {
-        printf ("O valor do sensor esta invalido");
-    }
-        return 0;
+    printf("Temperatura: %.2f\n", temp);
 
+    return 0;
 }
