@@ -3,183 +3,155 @@
 #include <string.h>
 #include <math.h>
 
-typedef struct { char nome[20]; double ganho, desvio, temp_min, temp_max; } FichaSensor;
-typedef struct { int sensor, instante, valor_bruto; double temperatura; } Leitura;
+typedef struct { char nome[20]; double ganho, desvio, tmin, tmax; } Sensor;
+typedef struct { int s, instante, valor; double temp; } Leitura;
 
-FichaSensor *SENSORES = NULL;
-int N = 0;
-Leitura *reg = NULL;
-int total = 0;
+void tirarEnter(char *linha) { linha[strcspn(linha, "\r\n")] = 0; }
 
-int ler_linha(FILE *f, char *s) {
-    if (!fgets(s, 256, f)) return 0;
-    s[strcspn(s, "\r\n")] = 0;
-    return 1;
-}
-
-/* Garante espaço para mais um elemento (a capacidade duplica quando enche).
-   Devolve o novo bloco, ou NULL se não houver memória (o antigo continua válido). */
-void *crescer(void *v, int n, int *cap, size_t tam) {
-    if (n < *cap) return v;
-    int nova = *cap ? 2 * *cap : 8;
-    void *p = realloc(v, (size_t)nova * tam);
-    if (p) *cap = nova;
-    return p;
-}
-
-int carregar_sensores(void) {
-    char linha[256];
-    int cap = 0;
+int carregarSensores(Sensor **resultado) {
     FILE *f = fopen("sensores.csv", "r");
-    if (!f) { fprintf(stderr, "Aviso: sensores.csv não encontrado\n"); return 0; }
-    if (ler_linha(f, linha) && strcmp(linha, "Nome,ganho,desvio,tMin,tMax") != 0) {
-        fprintf(stderr, "Erro: cabeçalho de sensores.csv incorreto\n");
+    Sensor *s = NULL, *p, x;
+    char linha[100], c;
+    int n = 0;
+
+    if (!f || !fgets(linha, 100, f)) {
+        fprintf(stderr, "Aviso: sensores.csv não existe ou não tem dados\n");
+        if (f) fclose(f);
+        return 0;
+    }
+    tirarEnter(linha);
+    if (strcmp(linha, "Nome,ganho,desvio,tMin,tMax") != 0) {
+        fprintf(stderr, "Erro: cabeçalho inválido em sensores.csv\n");
         fclose(f);
         return 0;
     }
-    for (int n = 2; ler_linha(f, linha); n++) {
-        FichaSensor s;
-        int k = 0;
-        if (sscanf(linha, "%19[^,],%lf,%lf,%lf,%lf %n", s.nome, &s.ganho,
-                   &s.desvio, &s.temp_min, &s.temp_max, &k) != 5 || linha[k]) {
-            fprintf(stderr, "Aviso: linha %d de sensores.csv mal formatada\n", n);
+    while (fgets(linha, 100, f)) {
+        tirarEnter(linha);
+        if (sscanf(linha, "%19[^,],%lf,%lf,%lf,%lf %c", x.nome, &x.ganho, &x.desvio, &x.tmin, &x.tmax, &c) != 5) {
+            fprintf(stderr, "Aviso: linha mal formatada em sensores.csv: %s\n", linha);
             continue;
         }
-        void *p = crescer(SENSORES, N, &cap, sizeof *SENSORES);
-        if (!p) {
-            fprintf(stderr, "Aviso: sem memória para ler os sensores\n");
+        if (!(p = realloc(s, (n + 1) * sizeof(Sensor)))) {
+            fprintf(stderr, "Aviso: sem memória para guardar mais sensores\n");
+            free(s);
             fclose(f);
             return 0;
         }
-        SENSORES = p;
-        SENSORES[N++] = s;
+        s = p;
+        s[n++] = x;
     }
     fclose(f);
-    if (N == 0) { fprintf(stderr, "Aviso: sensores.csv não tem dados\n"); return 0; }
-    return 1;
+    if (n == 0) fprintf(stderr, "Aviso: sensores.csv não tem dados\n");
+    *resultado = s;
+    return n;
 }
 
-int procurar(const char *nome) {
-    for (int i = 0; i < N; i++)
-        if (strcmp(SENSORES[i].nome, nome) == 0) return i;
+int procurar(Sensor s[], int n, char *nome) {
+    for (int i = 0; i < n; i++)
+        if (strcmp(s[i].nome, nome) == 0) return i;
     return -1;
 }
 
-double converter(const FichaSensor *s, int valor) {
-    return s->ganho * valor / 1023 + s->desvio;
+double converter(Sensor *s, int valor) { return s->ganho * valor / 1023 + s->desvio; }
+
+int validar(Sensor *s, double t) { return t >= s->tmin && t <= s->tmax; }
+
+FILE *pedirFicheiro(void) {
+    char nome[200];
+    FILE *f;
+    while (printf("Nome do ficheiro de dados: ") && fgets(nome, 200, stdin)) {
+        tirarEnter(nome);
+        if ((f = fopen(nome, "r"))) return f;
+        puts("Ficheiro não encontrado");
+    }
+    return NULL;
 }
 
-int validar(const FichaSensor *s, double t) {
-    return t >= s->temp_min && t <= s->temp_max;
+int cabecalhoValido(FILE *f) {
+    char linha[100] = "";
+    if (fgets(linha, 100, f)) tirarEnter(linha);
+    if (strcmp(linha, "sensor,instante,valor") == 0) return 1;
+    fprintf(stderr, "Erro: cabeçalho inválido no ficheiro de dados\n");
+    return 0;
 }
 
-int calcular(const Leitura *r, int n, int s, double *min, double *max, double *media, double *dp) {
-    int k = 0;
-    double soma = 0, soma2 = 0;
+int lerLeituras(FILE *f, Sensor s[], int n, Leitura **resultado) {
+    Leitura *l = NULL, *p, r;
+    char linha[100], nome[20], c;
+    int total = 0, capacidade = 0, k;
+
+    while (fgets(linha, 100, f)) {
+        tirarEnter(linha);
+        if (strcmp(linha, "FIM") == 0) break;
+
+        k = sscanf(linha, "%19[^,],%d,%d %c", nome, &r.instante, &r.valor, &c);
+        if (k < 1) { puts("Linha inválida"); continue; }
+        if ((r.s = procurar(s, n, nome)) < 0) { puts("Sensor desconhecido"); continue; }
+        if (k != 3) { puts("Linha inválida"); continue; }
+
+        r.temp = converter(&s[r.s], r.valor);
+        if (!validar(&s[r.s], r.temp)) { puts("Valor fora da gama"); continue; }
+
+        if (total == capacidade) {
+            if (!(p = realloc(l, (capacidade ? capacidade * 2 : 4) * sizeof(Leitura)))) {
+                fprintf(stderr, "Aviso: sem memória para guardar mais leituras\n");
+                break;
+            }
+            l = p;
+            capacidade = capacidade ? capacidade * 2 : 4;
+        }
+        l[total++] = r;
+        printf("[%s]: %.2f (t=%d)\n", s[r.s].nome, r.temp, r.instante);
+    }
+    *resultado = l;
+    return total;
+}
+
+void relatorio(Sensor s[], int n, Leitura l[], int total) {
+    puts("\nLeituras registadas (sensor instante: valor -> temperatura):");
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < total; j++)
+            if (l[j].s == i)
+                printf("%s %d: %3d -> %6.2f\n", s[i].nome, l[j].instante, l[j].valor, l[j].temp);
+
     for (int i = 0; i < n; i++) {
-        if (r[i].sensor != s) continue;
-        double t = r[i].temperatura;
-        if (k == 0 || t < *min) *min = t;
-        if (k == 0 || t > *max) *max = t;
-        soma += t;
-        soma2 += t * t;
-        k++;
+        double min = INFINITY, max = -INFINITY, soma = 0, soma2 = 0, media;
+        int k = 0;
+        for (int j = 0; j < total; j++)
+            if (l[j].s == i) {
+                min = fmin(min, l[j].temp);
+                max = fmax(max, l[j].temp);
+                soma += l[j].temp;
+                soma2 += l[j].temp * l[j].temp;
+                k++;
+            }
+        if (k == 0) continue;
+        media = soma / k;
+        printf("\nSensor %s\nNúmero de valores lidos: %d\n", s[i].nome, k);
+        printf("Temperatura mínima:    %6.2f\nTemperatura máxima:    %6.2f\n", min, max);
+        printf("Temperatura média:     %6.2f\nDesvio-padrão:         %6.2f\n",
+               media, sqrt(fmax(0, soma2 / k - media * media)));
     }
-    if (k) {
-        *media = soma / k;
-        *dp = sqrt(fmax(0, soma2 / k - *media * *media));
-    }
-    return k;
-}
-
-int cabecalho_ok(FILE *f) {
-    char linha[256];
-    return ler_linha(f, linha) && strcmp(linha, "sensor,instante,valor") == 0;
-}
-
-/* Lê um ficheiro de dados (já sem cabeçalho) e junta as leituras às anteriores. */
-void ler_dados(FILE *f) {
-    static int cap = 0;
-    char linha[256];
-    Leitura l;
-
-    while (ler_linha(f, linha) && strcmp(linha, "FIM") != 0) {
-        char *v = strchr(linha, ',');
-        if (v) *v++ = 0;
-        int i = procurar(linha), k = 0;
-        if (i < 0) { puts("Sensor desconhecido"); continue; }
-        if (!v || sscanf(v, "%d,%d %n", &l.instante, &l.valor_bruto, &k) != 2 || v[k]) {
-            puts("Linha inválida");
-            continue;
-        }
-        l.sensor = i;
-        l.temperatura = converter(&SENSORES[i], l.valor_bruto);
-        if (!validar(&SENSORES[i], l.temperatura)) { puts("Valor fora da gama"); continue; }
-        void *p = crescer(reg, total, &cap, sizeof *reg);
-        if (!p) {
-            fprintf(stderr, "Aviso: sem memória para guardar mais leituras\n");
-            return;
-        }
-        reg = p;
-        reg[total++] = l;
-        printf("[%s]: %.2f (t=%d)\n", SENSORES[i].nome, l.temperatura, l.instante);
-    }
-}
-
-int sair(int codigo) {
-    free(SENSORES);
-    free(reg);
-    return codigo;
 }
 
 int main(int argc, char *argv[]) {
-    char linha[256];
-    int abertos = 0;
+    Sensor *s = NULL;
+    Leitura *l = NULL;
+    FILE *f = NULL;
+    int n = carregarSensores(&s), total, erro = 1;
 
-    if (!carregar_sensores()) return sair(1);
+    if (n == 0) { free(s); return 1; }
 
-    for (int a = 1; a < argc; a++) {
-        FILE *f = fopen(argv[a], "r");
-        if (!f) {
-            fprintf(stderr, "Aviso: ficheiro %s não encontrado\n", argv[a]);
-            continue;
-        }
-        abertos++;
-        if (cabecalho_ok(f))
-            ler_dados(f);
-        else
-            fprintf(stderr, "Aviso: cabeçalho de %s incorreto\n", argv[a]);
-        fclose(f);
+    if (argc > 1) f = fopen(argv[1], "r");   
+    if (!f) f = pedirFicheiro();
+
+    if (f && cabecalhoValido(f)) {
+        total = lerLeituras(f, s, n, &l);
+        relatorio(s, n, l, total);
+        erro = 0;
     }
-
-    if (abertos == 0) {
-        FILE *f = NULL;
-        while (!f) {
-            printf("Nome do ficheiro de dados: ");
-            if (!ler_linha(stdin, linha)) return sair(1);
-            if (!(f = fopen(linha, "r"))) puts("Ficheiro não encontrado");
-        }
-        if (!cabecalho_ok(f)) {
-            fprintf(stderr, "Erro: cabeçalho do ficheiro de dados incorreto\n");
-            fclose(f);
-            return sair(1);
-        }
-        ler_dados(f);
-        fclose(f);
-    }
-
-    puts("\nLeituras registadas (sensor instante: valor -> temperatura):");
-    for (int j = 0; j < total; j++)
-        printf("%s %d: %3d -> %6.2f\n", SENSORES[reg[j].sensor].nome, reg[j].instante,
-               reg[j].valor_bruto, reg[j].temperatura);
-
-    for (int i = 0; i < N; i++) {
-        double min, max, media, dp;
-        int k = calcular(reg, total, i, &min, &max, &media, &dp);
-        if (k == 0) continue;
-        printf("\nSensor %s\nNúmero de valores lidos: %d\n", SENSORES[i].nome, k);
-        printf("Temperatura mínima:    %6.2f\nTemperatura máxima:    %6.2f\n", min, max);
-        printf("Temperatura média:     %6.2f\nDesvio-padrão:         %6.2f\n", media, dp);
-    }
-    return sair(0);
+    if (f) fclose(f);
+    free(l);
+    free(s);
+    return erro;
 }
